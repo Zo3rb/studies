@@ -1,12 +1,12 @@
-# 🚀 FastAPI Routing & Parameters — Module Recap
+# 🚀 FastAPI Routing, Parameters & CRUD — Module Recap
 
 > **Course:** _Introduction to FastAPI and Backend Development Fundamentals_
 >
-> **Modules covered:** 3 · Path Parameters — 4 · Query Parameters (+ a first taste of POST & request bodies)
+> **Modules covered:** 3 · Path Parameters — 4 · Query Parameters — 5 · CRUD Operations
 >
 > **Project:** `projects/FastAPI/packet/project/main.py`
 >
-> **Goal of this note:** a single place to re-read before starting the **CRUD Operations** module.
+> **Goal of this note:** a single place to re-read before starting the **Pydantic Model** module.
 
 ---
 
@@ -21,6 +21,7 @@
 | **Missing record**   | Raise `HTTPException(404)` — not `return {"detail": ...}`                                         |
 | **Defaults**         | Path params are **always required**; query params are optional when given a default               |
 | **Path() / Query()** | Helpers that add validation, metadata, and aliases                                                |
+| **CRUD**             | `POST` create · `GET` read · `PUT` replace · `PATCH` partial update · `DELETE` remove             |
 | **Route order**      | Static routes (`/shipment/latest`) **before** dynamic (`/shipment/{id}`)                          |
 
 ---
@@ -31,14 +32,14 @@
 flowchart LR
     M2["2 · Getting Started<br/>first app, docs"] --> M3["3 · Path Parameters<br/>dynamic routes, ordering"]
     M3 --> M4["4 · Query Parameters<br/>filters, HTTPException, POST/body"]
-    M4 --> M5["5 · CRUD Operations<br/>PUT · PATCH · DELETE ⬅️ next"]
-    M5 --> M6["6 · Pydantic Models"]
+    M4 --> M5["5 · CRUD Operations<br/>PUT · PATCH · DELETE"]
+    M5 --> M6["6 · Pydantic Models<br/>validation, schemas ⬅️ next"]
     M6 --> M7["7 · SQL Database"]
 
     classDef now fill:#2563eb,stroke:#1e40af,color:#fff
     classDef next fill:#f59e0b,stroke:#b45309,color:#fff
-    class M4 now
-    class M5 next
+    class M5 now
+    class M6 next
 ```
 
 ---
@@ -649,41 +650,323 @@ required and missing it returns `422`.
 
 ---
 
-## ⏭️ 10 · What's next — CRUD Operations
+## 🔁 10 · CRUD Operations (Module 5)
 
-The next module turns these one-off handlers into a full REST surface:
+CRUD is the full lifecycle of a resource: **C**reate, **R**ead, **U**pdate, **D**elete.
+In REST, each operation maps to an HTTP method.
 
-| Method   | Route            | Purpose        | Where the id goes        |
-| -------- | ---------------- | -------------- | ------------------------ |
-| `GET`    | `/shipment`      | Read           | query                    |
-| `POST`   | `/shipment`      | Create         | body (server assigns id) |
-| `PUT`    | `/shipment`      | Replace        | query or path            |
-| `PATCH`  | `/shipment`      | Partial update | query or path            |
-| `DELETE` | `/shipment/{id}` | Delete         | path                     |
+```mermaid
+flowchart LR
+    C["POST<br/>Create"] --> R["GET<br/>Read"]
+    R --> U["PUT / PATCH<br/>Update"]
+    U --> D["DELETE<br/>Delete"]
+    D -. "new resource" .-> C
 
-Preview of the `PATCH` idea (from lesson `20-patch.py`):
+    classDef c fill:#16a34a,stroke:#15803d,color:#fff
+    classDef r fill:#2563eb,stroke:#1e40af,color:#fff
+    classDef u fill:#ca8a04,stroke:#a16207,color:#fff
+    classDef d fill:#dc2626,stroke:#b91c1c,color:#fff
+    class C c
+    class R r
+    class U u
+    class D d
+```
+
+| Method | Meaning | Idempotent? | Typical use |
+| --- | --- | --- | --- |
+| `GET` | Read a resource | ✅ yes | fetch shipment(s) |
+| `POST` | Create a resource | ❌ no | submit a new shipment |
+| `PUT` | **Replace** a resource (full) | ✅ yes | replace the whole shipment record |
+| `PATCH` | **Partially update** a resource | ⚠️ depends | change only a few fields |
+| `DELETE` | Remove a resource | ✅ yes | delete a shipment |
+
+> **Idempotent** means repeating the same request has the same effect as doing it once.
+> `POST` is not idempotent because calling it twice creates two resources.
+
+### 🟢 Create — `POST`
+
+```python
+@app.post("/shipment")
+def submit_shipment(content: str, weight: float) -> dict[str, int]:
+    if weight > 25:
+        raise HTTPException(
+            status_code=status.HTTP_406_NOT_ACCEPTABLE,
+            detail="Maximum weight limit is 25 kgs",
+        )
+
+    new_id = max(shipments.keys()) + 1
+    shipments[new_id] = {
+        "content": content,
+        "weight": weight,
+        "status": "placed",
+    }
+    return {"id": new_id}
+```
+
+Notes:
+- The **server assigns** the id; the client gets it back for later use.
+- A real API would usually return `201 Created` (and sometimes the created resource).
+
+### 🔵 Read — `GET`
+
+```python
+@app.get("/shipment")
+def get_shipment(id: int) -> dict[str, Any]:
+    if id not in shipments:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Given id doesn't exist!",
+        )
+    return shipments[id]
+```
+
+In our project we also exposed read as a **path** param (`/shipment/{id}`) and as a
+**query** param (`/shipments?id=...`) to practice both styles.
+
+### 🟡 Update — `PUT` vs `PATCH`
+
+This is the most important CRUD distinction:
+
+```mermaid
+flowchart TD
+    A["Update a shipment"] --> B{"Send the whole resource?"}
+    B -- "Yes" --> C["PUT<br/>replace the full record"]
+    B -- "No, only some fields" --> D["PATCH<br/>merge the changes"]
+
+    classDef put fill:#ca8a04,stroke:#a16207,color:#fff
+    classDef patch fill:#7c3aed,stroke:#5b21b6,color:#fff
+    class C put
+    class D patch
+```
+
+| | `PUT` | `PATCH` |
+| --- | --- | --- |
+| Meaning | Replace the whole resource | Update only provided fields |
+| Missing fields | effectively removed/reset | left unchanged |
+| Payload shape | full object | partial object |
+| Idempotent | ✅ | ⚠️ depends |
+
+#### `PUT` — full replacement
+
+```python
+@app.put("/shipment")
+def shipment_update(
+    id: int, content: str, weight: float, status: str
+) -> dict[str, Any]:
+    # Replace the whole record
+    shipments[id] = {
+        "content": content,
+        "weight": weight,
+        "status": status,
+    }
+    return shipments[id]
+```
+
+Because `PUT` replaces the record, the client must send **every field**.
+
+#### `PATCH` — partial update (two styles)
+
+**Style A — query parameters** (optional fields; only update what's provided):
 
 ```python
 @app.patch("/shipment")
 def patch_shipment(
     id: int,                       # required
-    content: str | None = None,    # optional → only update if provided
-    weight: float | None = None,
-    status: str | None = None,
+    content: str | None = None,    # optional
+    weight: float | None = None,   # optional
+    status: str | None = None,     # optional
 ):
     shipment = shipments[id]
+
+    # Update only the provided fields
     if content:
         shipment["content"] = content
     if weight:
         shipment["weight"] = weight
     if status:
         shipment["status"] = status
+
     shipments[id] = shipment
     return shipment
 ```
 
-> **🎯 Next-session goal:** add `PUT`, `PATCH`, and `DELETE` routes to `main.py`, then
-> replace the raw `dict` body with a **Pydantic model** in Module 6.
+**Style B — JSON request body** (merge a dict of changes):
+
+```python
+@app.patch("/shipment")
+def update_shipment(id: int, body: dict[str, Any]) -> dict[str, Any]:
+    # Merge the provided fields into the existing record
+    shipments[id].update(body)
+    return shipments[id]
+```
+
+> **💡 Note:** both handlers can't share the same `PATCH /shipment` path in one app.
+> The lesson shows Style B on a different path (`/shipment_field`) when both exist.
+> In real code you'd pick one style (and in Module 6 a Pydantic model makes Style B
+> typed and safe).
+
+### 🔴 Delete — `DELETE`
+
+```python
+@app.delete("/shipment")
+def delete_shipment(id: int) -> dict[str, str]:
+    # Remove from datastore
+    shipments.pop(id)
+    return {"detail": f"Shipment with id #{id} is deleted!"}
+```
+
+Notes:
+- `pop()` will raise `KeyError` if the id doesn't exist — in a hardened version, check
+  first and raise `HTTPException(404)`.
+- Many APIs return `204 No Content` on successful delete.
+
+### 🧪 The full CRUD surface at a glance
+
+This is the lesson-style shape (from Module 5). Your project may expose some routes
+slightly differently (e.g. `/shipments?id=...` for query-param reads), but the HTTP
+methods and CRUD semantics are the same.
+
+```python
+from fastapi import FastAPI, HTTPException, status
+
+app = FastAPI()
+shipments = { ... }
+
+@app.get("/shipment")       # Read
+def get_shipment(id: int): ...
+
+@app.post("/shipment")      # Create
+def submit_shipment(content: str, weight: float): ...
+
+@app.put("/shipment")       # Replace
+def shipment_update(id: int, content: str, weight: float, status: str): ...
+
+@app.patch("/shipment")     # Partial update
+def update_shipment(id: int, body: dict[str, Any]): ...
+
+@app.delete("/shipment")    # Delete
+def delete_shipment(id: int): ...
+```
+
+```bash
+# Create
+curl -X POST "http://127.0.0.1:8000/shipment" \
+  -H "Content-Type: application/json" \
+  -d '{"content":"books","weight":1.2}'
+
+# Read
+curl "http://127.0.0.1:8000/shipment?id=12701"
+
+# Replace (PUT) — send the whole object
+curl -X PUT "http://127.0.0.1:8000/shipment?id=12701" \
+  -H "Content-Type: application/json" \
+  -d '{"content":"books","weight":2.0,"status":"shipped"}'
+
+# Partial update (PATCH) — send only what changed
+curl -X PATCH "http://127.0.0.1:8000/shipment?id=12701" \
+  -H "Content-Type: application/json" \
+  -d '{"status":"delivered"}'
+
+# Delete
+curl -X DELETE "http://127.0.0.1:8000/shipment?id=12701"
+```
+
+### ⚠️ CRUD pitfalls to remember
+
+- **`PUT` ≠ `PATCH`** — `PUT` replaces; `PATCH` merges. Don't use `PUT` when the client
+  only sends one field.
+- **Validate before mutating** — check the id exists (404) and inputs are valid (400/406)
+  *before* touching the datastore.
+- **Don't shadow names** — avoid naming a parameter `status` when you also import
+  `fastapi.status` (use `shipment_status` or `initial_status`).
+- **`dict` bodies are untyped** — FastAPI won't validate fields inside a plain
+  `dict[str, Any]`. Module 6 fixes this with Pydantic models.
+- **In-memory data resets** — the `shipments` dict lives in process memory; restarting the
+  server loses all changes. Module 7 moves this to a real database.
+
+---
+
+## 🧠 11 · Recap cheat sheet (all together)
+
+```python
+from fastapi import FastAPI, HTTPException, Path, Query, status
+
+app = FastAPI()
+shipments = {12701: {"weight": 0.6, "content": "glassware", "status": "placed"}}
+
+# Path param (required) + Query param with default (optional)
+@app.get("/shipment/{id}/details")
+def details(id: int = Path(..., ge=1), include_weight: bool = Query(False)): ...
+
+# Query params with defaults
+@app.get("/shipments/filter")
+def filter_shipments(status: str | None = Query(None), limit: int = Query(10, ge=1)): ...
+
+# CREATE
+@app.post("/shipment")
+def create(req_body: dict, initial_status: str = "placed"): ...
+
+# READ
+@app.get("/shipment")
+def read(id: int): ...
+
+# REPLACE (PUT) — full object
+@app.put("/shipment")
+def replace(id: int, content: str, weight: float, status: str): ...
+
+# PARTIAL UPDATE (PATCH) — only provided fields
+@app.patch("/shipment")
+def patch(id: int, body: dict): ...
+
+# DELETE
+@app.delete("/shipment")
+def delete(id: int): ...
+
+# Proper error
+raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Given id doesn't exist!")
+```
+
+### ✅ Self-check quiz (additions)
+
+<details>
+<summary><strong>9. What is the difference between <code>PUT</code> and <code>PATCH</code>?</strong></summary>
+
+`PUT` replaces the **whole** resource (the client must send every field). `PATCH` applies a
+**partial** update (only the provided fields change; others stay the same).
+
+</details>
+
+<details>
+<summary><strong>10. Why is <code>POST</code> not idempotent but <code>PUT</code> is?</strong></summary>
+
+Calling the same `POST` twice usually creates two resources. Calling the same `PUT` twice
+replaces the resource with the same full representation — the end state is identical.
+
+</details>
+
+<details>
+<summary><strong>11. Why is a plain <code>dict</code> request body risky?</strong></summary>
+
+FastAPI won't validate the fields inside a plain `dict[str, Any]`. Missing keys, wrong
+types, or extra fields slip through unless you check manually. Pydantic models (Module 6)
+solve this.
+
+</details>
+
+---
+
+## ⏭️ 12 · What's next — Pydantic Models
+
+We now have routing, params, and CRUD — but request/response shapes are still loose
+`dict`s. The next module fixes that:
+
+- define **input/output models** with Pydantic
+- enforce validation rules (types, ranges, required fields)
+- use Enums for constrained values like `status`
+- return clean response schemas
+
+> **🎯 Next-session goal:** replace `req_body: dict[str, Any]` with a `Shipment` Pydantic
+> model, add response models, and make `status` an `Enum`.
 
 ---
 

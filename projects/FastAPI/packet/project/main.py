@@ -1,148 +1,66 @@
-"""FastAPI shipment tracking API.
+#!/usr/bin/env python3
+"""
+Shipment Tracking API — Module 1: Routing, Parameters & CRUD.
 
-This module contains the first steps of a FastAPI application built while
-following the *Introduction to FastAPI and Backend Development* course.
-It demonstrates:
+This module implements the foundational FastAPI application for the
+"Introduction to FastAPI and Backend Development" course. It demonstrates:
 
-* Creating a FastAPI application and its first endpoints.
-* Using static and dynamic path parameters with correct route ordering.
-* Reading query parameters and raising ``HTTPException`` for missing records.
-* Handling POST request bodies together with query and path parameters.
-* Using ``Path()`` and ``Query()`` for constraints, metadata, and defaults.
-* Adding type hints with ``Any`` and ``Callable``.
-* Wrapping route handlers with a logging decorator.
-* Storing data in a simple in-memory dictionary.
-* Serving Scalar API documentation outside the OpenAPI schema.
+- FastAPI application creation and basic routing
+- Static and dynamic path parameters with correct route ordering
+- Query parameters and proper HTTP error handling with HTTPException
+- Request body handling combined with query and path parameters
+- Path() and Query() helpers for validation, metadata, and defaults
+- In-memory data storage (replaced by a database in later modules)
+- CRUD operations: Create, Read, Update (full/partial), Delete
+- Interactive API documentation via Scalar (hidden from OpenAPI schema)
+
+Run with: `uv run fastapi dev main.py`
 """
 
-import logging
-from typing import Callable, Any
-from functools import wraps
+from typing import Any
 
 from fastapi import FastAPI, HTTPException, Path, Query, status
 from fastapi.responses import HTMLResponse
 from scalar_fastapi import get_scalar_api_reference
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s - %(levelname)s - %(message)s",
-)
-logger = logging.getLogger(__name__)
-
 app = FastAPI(title="Shipment Tracking API")
 
-# A simple in-memory "database".
-# The key is the shipment id, the value is a dictionary of shipment details.
+
 shipments: dict[int, dict[str, Any]] = {
-    12701: {
-        "weight": 0.6,
-        "content": "glassware",
-        "status": "placed",
-    },
-    12702: {
-        "weight": 2.3,
-        "content": "books",
-        "status": "shipped",
-    },
-    12703: {
-        "weight": 1.1,
-        "content": "electronics",
-        "status": "delivered",
-    },
-    12704: {
-        "weight": 3.5,
-        "content": "furniture",
-        "status": "in transit",
-    },
-    12705: {
-        "weight": 0.9,
-        "content": "clothing",
-        "status": "returned",
-    },
-    12706: {
-        "weight": 4.0,
-        "content": "appliances",
-        "status": "processing",
-    },
-    12707: {
-        "weight": 1.8,
-        "content": "toys",
-        "status": "placed",
-    },
+    12701: {"weight": 0.6, "content": "glassware", "status": "placed"},
+    12702: {"weight": 2.3, "content": "books", "status": "shipped"},
+    12703: {"weight": 1.1, "content": "electronics", "status": "delivered"},
+    12704: {"weight": 3.5, "content": "furniture", "status": "in transit"},
+    12705: {"weight": 0.9, "content": "clothing", "status": "returned"},
+    12706: {"weight": 4.0, "content": "appliances", "status": "processing"},
+    12707: {"weight": 1.8, "content": "toys", "status": "placed"},
 }
 
 
-def log_route(func: Callable[..., Any]) -> Callable[..., Any]:
-    """Log calls to a route handler.
-
-    This decorator is applied below a FastAPI route decorator. It logs the
-    handler name, the arguments it received, and the value it returned.
-
-    Args:
-        func: The route handler function to wrap.
+@app.get("/", include_in_schema=False)
+def home_page() -> dict[str, str]:
+    """Health check endpoint.
 
     Returns:
-        A wrapper function that logs the call and delegates to ``func``.
+        A simple status indicator for load balancers and monitoring.
     """
-
-    @wraps(func)
-    def wrapper(*args: Any, **kwargs: Any) -> Any:
-        """Log and execute the wrapped route handler.
-
-        Args:
-            *args: Positional arguments passed to the route handler.
-            **kwargs: Keyword arguments passed to the route handler.
-
-        Returns:
-            The value returned by the wrapped route handler.
-        """
-        logger.info(
-            "Calling route handler '%s' with args=%s kwargs=%s",
-            func.__name__,
-            args,
-            kwargs,
-        )
-        result = func(*args, **kwargs)
-        logger.info("Route handler '%s' returned %s", func.__name__, result)
-        return result
-
-    return wrapper
+    return {"status": "healthy"}
 
 
-@app.get("/")
-def home_page() -> dict[str, Any]:
-    """Return a simple status message for the application home page.
-
-    Returns:
-        A dictionary containing the application status and a short message.
-    """
-    return {
-        "status": "Ok",
-        "data": (
-            "Nothing to be Displayed. Just a testing for the Home Page "
-            "of the Application"
-        ),
-    }
-
-
-# The static route must be declared before the dynamic route.
-# Otherwise "/shipment/latest" would be matched by "/shipment/{id}" first.
 @app.get("/shipment/latest")
-@log_route
 def get_latest_shipment() -> dict[str, Any]:
     """Return the most recently created shipment.
 
-    The shipment with the highest numeric id is treated as the latest one.
+    The shipment with the highest numeric id is treated as the latest.
 
     Returns:
-        A dictionary containing the id and details of the latest shipment.
+        The latest shipment with its id included.
     """
     latest_id = max(shipments.keys())
     return {"id": latest_id, **shipments[latest_id]}
 
 
 @app.get("/shipment/{id}")
-@log_route
 def get_shipment(id: int) -> dict[str, Any]:
     """Return a single shipment by its id.
 
@@ -150,52 +68,44 @@ def get_shipment(id: int) -> dict[str, Any]:
         id: The integer id of the shipment to retrieve.
 
     Returns:
-        A dictionary containing the shipment id and its details. If the id
-        does not exist, a dictionary with a ``detail`` message is returned.
+        The shipment with its id included, or an error dict if not found.
 
     Note:
-        Returning a normal error dictionary keeps this example consistent
-        with the course at this stage. A later lesson replaces it with
-        ``HTTPException``.
+        At this stage in the course, a plain error dict is returned
+        instead of raising HTTPException. The query-parameter version
+        introduces proper HTTPException usage.
     """
     if id not in shipments:
         return {"detail": "Given id doesn't exist!"}
-
     return {"id": id, **shipments[id]}
 
 
-# Demonstrate a query parameter and 404 error handling.
 @app.get("/shipments")
-@log_route
 def get_shipment_query_parameter(id: int) -> dict[str, Any]:
     """Return a shipment using an ``id`` query parameter.
 
     Unlike ``/shipment/{id}``, the id is supplied as a query parameter,
-    for example ``/shipments?id=12701``.
+    for example ``/shipments?id=12701``. This version demonstrates
+    proper error handling with ``HTTPException``.
 
     Args:
-        id: The integer id of the shipment to retrieve, read from the query
-            string.
+        id: The shipment id from the query string.
 
     Returns:
-        A dictionary containing the details of the requested shipment.
+        The shipment details.
 
     Raises:
-        HTTPException: 404 Not Found if no shipment exists for ``id``.
+        HTTPException: 404 Not Found if the id does not exist.
     """
-    # Check for shipment with given id
     if id not in shipments:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Given id doesn't exist!",
         )
-
     return shipments[id]
 
 
-# Demonstrate a POST request with a request body and a query parameter.
 @app.post("/shipment")
-@log_route
 def submit_shipment(
     req_body: dict[str, Any],
     initial_status: str = "placed",
@@ -207,17 +117,15 @@ def submit_shipment(
     example ``/shipment?initial_status=processing``.
 
     Args:
-        req_body: The JSON body containing the shipment ``content`` and
-            ``weight``.
-        initial_status: The status to assign to the new shipment, supplied as
-            a query parameter. Defaults to ``"placed"``.
+        req_body: JSON body containing "content" (str) and "weight" (float).
+        initial_status: Optional query parameter, defaults to "placed".
 
     Returns:
-        A dictionary containing the id assigned to the new shipment.
+        Dict with the assigned shipment id.
 
     Raises:
-        HTTPException: 400 Bad Request if ``content`` or ``weight`` is missing.
-        HTTPException: 406 Not Acceptable if the weight exceeds 25 kg.
+        HTTPException: 400 Bad Request if content or weight is missing.
+        HTTPException: 406 Not Acceptable if weight exceeds 25 kg.
     """
     content = req_body.get("content")
     weight = req_body.get("weight")
@@ -240,47 +148,39 @@ def submit_shipment(
         "weight": weight,
         "status": initial_status,
     }
-
     return {"id": new_id}
 
 
-# Demonstrate path, query and body parameters together on one route.
 @app.post("/shipment/{id}")
-@log_route
 def create_shipment_with_id(
     id: int,
     req_body: dict[str, Any],
     overwrite: bool = False,
 ) -> dict[str, Any]:
-    """Create a shipment using an id from the path and details from the body.
+    """Create a shipment with a client-specified id.
 
-    This route combines all three parameter locations: ``id`` is taken from
-    the path, ``overwrite`` from the query string, and the shipment details
-    from the JSON request body, for example
-    ``POST /shipment/12708?overwrite=true``.
+    Combines all three parameter locations: ``id`` from the path,
+    ``overwrite`` from the query string, and shipment details from the
+    JSON request body (e.g. ``POST /shipment/12708?overwrite=true``).
 
     Args:
-        id: The shipment id taken from the URL path.
-        req_body: The JSON body containing the shipment ``content`` and
-            ``weight``.
-        overwrite: Whether to replace an existing shipment with the same id.
-            Defaults to ``False``.
+        id: Shipment id from the path.
+        req_body: JSON body with "content" and "weight".
+        overwrite: Query parameter; if true, replaces existing id.
 
     Returns:
-        A dictionary containing the shipment id and the stored details.
+        The created/updated shipment with its id.
 
     Raises:
-        HTTPException: 409 Conflict if the id already exists and
-            ``overwrite`` is ``False``.
-        HTTPException: 400 Bad Request if ``content`` or ``weight`` is missing.
-        HTTPException: 406 Not Acceptable if the weight exceeds 25 kg.
+        HTTPException: 409 Conflict if id exists and overwrite=False.
+        HTTPException: 400 Bad Request if content/weight missing.
+        HTTPException: 406 Not Acceptable if weight > 25.
     """
     if id in shipments and not overwrite:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=(
-                "Shipment id already exists. Pass 'overwrite=true' to "
-                "replace it."
+                "Shipment id already exists. Pass 'overwrite=true' to " "replace it."
             ),
         )
 
@@ -304,13 +204,10 @@ def create_shipment_with_id(
         "weight": weight,
         "status": "placed",
     }
-
     return {"id": id, **shipments[id]}
 
 
-# Demonstrate the Path() and Query() helper functions on one route.
 @app.get("/shipment/{id}/details")
-@log_route
 def get_shipment_details(
     id: int = Path(
         ...,
@@ -329,15 +226,15 @@ def get_shipment_details(
     gives the query parameter a default value and its own validation.
 
     Args:
-        id: The shipment id taken from the path. ``Path(...)`` keeps it
-            required (path parameters cannot have a real default) and adds
-            validation metadata.
+        id: Shipment id from the path. ``Path(...)`` keeps it required
+            (path parameters cannot have a real default) and adds
+            validation metadata (ge=1).
         include_weight: Whether to include the weight field. ``Query(False)``
             makes it optional and defaults to ``False``.
 
     Returns:
-        A dictionary with the shipment id, content and status. The weight is
-        included only when ``include_weight`` is ``True``.
+        A dictionary with the shipment id, content, and status. The weight
+        is included only when ``include_weight`` is ``True``.
 
     Raises:
         HTTPException: 404 Not Found if no shipment exists for ``id``.
@@ -360,9 +257,7 @@ def get_shipment_details(
     return details
 
 
-# Demonstrate multiple Query() parameters with defaults and constraints.
 @app.get("/shipments/filter")
-@log_route
 def filter_shipments(
     status_filter: str | None = Query(
         None,
@@ -411,7 +306,118 @@ def filter_shipments(
     return matches[:limit]
 
 
-# Scalar API documentation
+@app.put("/shipment")
+def shipment_update(
+    id: int,
+    content: str,
+    weight: float,
+    shipment_status: str = Query(..., alias="status"),
+) -> dict[str, Any]:
+    """Replace a shipment entirely (PUT = full replacement).
+
+    The client must provide all fields. Missing fields are not preserved.
+
+    Args:
+        id: Shipment id (query parameter).
+        content: New content.
+        weight: New weight.
+        shipment_status: New status.
+
+    Returns:
+        The replaced shipment record.
+
+    Raises:
+        HTTPException: 404 Not Found if id does not exist.
+    """
+    if id not in shipments:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Given id doesn't exist!",
+        )
+
+    if weight > 25:
+        raise HTTPException(
+            status_code=status.HTTP_406_NOT_ACCEPTABLE,
+            detail="Maximum weight limit is 25 kgs",
+        )
+
+    shipments[id] = {
+        "content": content,
+        "weight": weight,
+        "status": shipment_status,
+    }
+    return {"id": id, **shipments[id]}
+
+
+@app.patch("/shipment")
+def patch_shipment(
+    id: int,
+    content: str | None = None,
+    weight: float | None = None,
+    shipment_status: str | None = Query(None, alias="status"),
+) -> dict[str, Any]:
+    """Partially update a shipment (PATCH = partial update).
+
+    Only the provided fields are updated; others remain unchanged.
+
+    Args:
+        id: Shipment id (required, query parameter).
+        content: Optional new content.
+        weight: Optional new weight.
+        shipment_status: Optional new status.
+
+    Returns:
+        The updated shipment record.
+
+    Raises:
+        HTTPException: 404 Not Found if id does not exist.
+        HTTPException: 406 Not Acceptable if weight > 25.
+    """
+    if id not in shipments:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Given id doesn't exist!",
+        )
+
+    if weight is not None and weight > 25:
+        raise HTTPException(
+            status_code=status.HTTP_406_NOT_ACCEPTABLE,
+            detail="Maximum weight limit is 25 kgs",
+        )
+
+    if content is not None:
+        shipments[id]["content"] = content
+    if weight is not None:
+        shipments[id]["weight"] = weight
+    if shipment_status is not None:
+        shipments[id]["status"] = shipment_status
+
+    return {"id": id, **shipments[id]}
+
+
+@app.delete("/shipment")
+def delete_shipment(id: int) -> dict[str, str]:
+    """Delete a shipment by id.
+
+    Args:
+        id: Shipment id (query parameter).
+
+    Returns:
+        A confirmation message.
+
+    Raises:
+        HTTPException: 404 Not Found if id does not exist.
+    """
+    if id not in shipments:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Given id doesn't exist!",
+        )
+
+    shipments.pop(id)
+    return {"detail": f"Shipment with id #{id} is deleted!"}
+
+
 @app.get("/scalar", include_in_schema=False)
 def get_scalar_docs() -> HTMLResponse:
     """Serve the interactive Scalar API reference.
