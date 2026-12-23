@@ -1,29 +1,134 @@
 #!/usr/bin/env python3
 """
-Shipment Tracking API — Module 1: Routing, Parameters & CRUD.
+Shipment Tracking API — Modules 1-6: Routing, Parameters, CRUD & Pydantic Models.
 
-This module implements the foundational FastAPI application for the
-"Introduction to FastAPI and Backend Development" course. It demonstrates:
+This module builds on Modules 1-5 (routing, parameters, error handling, CRUD)
+and adds Pydantic models for typed request/response validation (Module 6).
 
-- FastAPI application creation and basic routing
-- Static and dynamic path parameters with correct route ordering
-- Query parameters and proper HTTP error handling with HTTPException
-- Request body handling combined with query and path parameters
-- Path() and Query() helpers for validation, metadata, and defaults
-- In-memory data storage (replaced by a database in later modules)
-- CRUD operations: Create, Read, Update (full/partial), Delete
-- Interactive API documentation via Scalar (hidden from OpenAPI schema)
+It demonstrates:
+
+- Pydantic BaseModel for typed request/response schemas
+- Pydantic Enum for constrained field values (shipment status)
+- Replacing plain ``dict`` bodies with Pydantic models
+- ``response_model`` on route decorators for automatic response validation
+- Separation of input models (create/update) from output models (responses)
+- Modules 1-5 features: path/query params, CRUD, Path()/Query() helpers,
+  Scalar docs, in-memory storage
 
 Run with: `uv run fastapi dev main.py`
 """
 
+from enum import Enum
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Path, Query, status
 from fastapi.responses import HTMLResponse
+from pydantic import BaseModel, Field, condecimal, conint, constr
 from scalar_fastapi import get_scalar_api_reference
 
+
 app = FastAPI(title="Shipment Tracking API")
+
+
+class ShipmentStatus(str, Enum):
+    """Allowed shipment statuses.
+
+    Using an Enum constrains the ``status`` field to these exact values and
+    documents them in the OpenAPI schema.
+    """
+
+    PLACED = "placed"
+    SHIPPED = "shipped"
+    DELIVERED = "delivered"
+    IN_TRANSIT = "in transit"
+    RETURNED = "returned"
+    PROCESSING = "processing"
+
+
+class ShipmentBase(BaseModel):
+    """Shared fields between create/update/read models."""
+
+    content: constr(min_length=1, strip_whitespace=True) = Field(
+        description="Human-readable description of the shipment contents."
+    )
+    weight: condecimal(ge=0, le=25) = Field(
+        description="Weight in kilograms. Must be between 0 and 25 kg."
+    )
+    status: ShipmentStatus = Field(
+        default=ShipmentStatus.PLACED,
+        description="Current status of the shipment.",
+    )
+
+
+class ShipmentCreate(ShipmentBase):
+    """Model for creating a new shipment via POST body."""
+
+    model_config = {
+        "json_schema_extra": {
+            "example": {
+                "content": "glassware",
+                "weight": 0.6,
+                "status": "placed",
+            }
+        }
+    }
+
+
+class ShipmentUpdate(BaseModel):
+    """Model for partially updating a shipment via PATCH body.
+
+    All fields are optional; only provided fields are updated.
+    """
+
+    content: constr(min_length=1, strip_whitespace=True) | None = Field(
+        default=None,
+        description="New content description (optional).",
+    )
+    weight: condecimal(ge=0, le=25) | None = Field(
+        default=None,
+        description="New weight in kg (optional).",
+    )
+    status: ShipmentStatus | None = Field(
+        default=None,
+        description="New status (optional).",
+    )
+
+    model_config = {
+        "json_schema_extra": {
+            "example": {
+                "status": "delivered",
+            }
+        }
+    }
+
+
+class ShipmentResponse(BaseModel):
+    """Model returned to clients for a single shipment.
+
+    Includes the auto-generated id plus the base fields. ``weight`` is
+    optional because the ``/details`` endpoint can omit it when
+    ``include_weight=False``.
+    """
+
+    id: int
+    content: str
+    weight: float | None = Field(
+        default=None,
+        description="Weight in kilograms (omitted if not requested).",
+    )
+    status: ShipmentStatus
+
+    model_config = {
+        "from_attributes": True,
+        "json_schema_extra": {
+            "example": {
+                "id": 12701,
+                "content": "glassware",
+                "weight": 0.6,
+                "status": "placed",
+            }
+        }
+    }
 
 
 shipments: dict[int, dict[str, Any]] = {
@@ -48,27 +153,28 @@ def home_page() -> dict[str, str]:
 
 
 @app.get("/shipment/latest")
-def get_latest_shipment() -> dict[str, Any]:
+def get_latest_shipment() -> ShipmentResponse:
     """Return the most recently created shipment.
 
     The shipment with the highest numeric id is treated as the latest.
 
     Returns:
-        The latest shipment with its id included.
+        The latest shipment with its id included, validated as ShipmentResponse.
     """
     latest_id = max(shipments.keys())
-    return {"id": latest_id, **shipments[latest_id]}
+    data = {"id": latest_id, **shipments[latest_id]}
+    return ShipmentResponse(**data)
 
 
 @app.get("/shipment/{id}")
-def get_shipment(id: int) -> dict[str, Any]:
+def get_shipment(id: int) -> ShipmentResponse | dict[str, str]:
     """Return a single shipment by its id.
 
     Args:
         id: The integer id of the shipment to retrieve.
 
     Returns:
-        The shipment with its id included, or an error dict if not found.
+        The shipment validated as ShipmentResponse, or an error dict if not found.
 
     Note:
         At this stage in the course, a plain error dict is returned
@@ -77,11 +183,12 @@ def get_shipment(id: int) -> dict[str, Any]:
     """
     if id not in shipments:
         return {"detail": "Given id doesn't exist!"}
-    return {"id": id, **shipments[id]}
+    data = {"id": id, **shipments[id]}
+    return ShipmentResponse(**data)
 
 
 @app.get("/shipments")
-def get_shipment_query_parameter(id: int) -> dict[str, Any]:
+def get_shipment_query_parameter(id: int) -> ShipmentResponse:
     """Return a shipment using an ``id`` query parameter.
 
     Unlike ``/shipment/{id}``, the id is supplied as a query parameter,
@@ -92,7 +199,7 @@ def get_shipment_query_parameter(id: int) -> dict[str, Any]:
         id: The shipment id from the query string.
 
     Returns:
-        The shipment details.
+        The shipment details validated as ShipmentResponse.
 
     Raises:
         HTTPException: 404 Not Found if the id does not exist.
@@ -102,112 +209,87 @@ def get_shipment_query_parameter(id: int) -> dict[str, Any]:
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Given id doesn't exist!",
         )
-    return shipments[id]
+    data = {"id": id, **shipments[id]}
+    return ShipmentResponse(**data)
 
 
-@app.post("/shipment")
+@app.post("/shipment", response_model=ShipmentResponse, status_code=status.HTTP_201_CREATED)
 def submit_shipment(
-    req_body: dict[str, Any],
+    shipment: ShipmentCreate,
     initial_status: str = "placed",
-) -> dict[str, int]:
-    """Create a new shipment from a JSON request body.
+) -> ShipmentResponse:
+    """Create a new shipment from a validated request body.
 
-    The shipment details are read from the JSON request body, while the
-    optional ``initial_status`` is read from the URL query string, for
-    example ``/shipment?initial_status=processing``.
+    The shipment details are read from the Pydantic ``ShipmentCreate`` model,
+    while the optional ``initial_status`` is read from the URL query string,
+    for example ``/shipment?initial_status=processing``.
 
     Args:
-        req_body: JSON body containing "content" (str) and "weight" (float).
+        shipment: Validated body with content, weight, and optional status.
         initial_status: Optional query parameter, defaults to "placed".
 
     Returns:
-        Dict with the assigned shipment id.
+        The created shipment validated as ShipmentResponse with assigned id.
 
     Raises:
-        HTTPException: 400 Bad Request if content or weight is missing.
-        HTTPException: 406 Not Acceptable if weight exceeds 25 kg.
+        HTTPException: 406 Not Acceptable if weight exceeds 25 kg
+            (enforced by Pydantic ``condecimal`` automatically).
     """
-    content = req_body.get("content")
-    weight = req_body.get("weight")
-
-    if content is None or weight is None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Both 'content' and 'weight' are required.",
-        )
-
-    if weight > 25:
-        raise HTTPException(
-            status_code=status.HTTP_406_NOT_ACCEPTABLE,
-            detail="Maximum weight limit is 25 kgs",
-        )
-
     new_id = max(shipments.keys()) + 1
     shipments[new_id] = {
-        "content": content,
-        "weight": weight,
+        "content": shipment.content,
+        "weight": float(shipment.weight),
         "status": initial_status,
     }
-    return {"id": new_id}
+    data = {"id": new_id, **shipments[new_id]}
+    return ShipmentResponse(**data)
 
 
-@app.post("/shipment/{id}")
+@app.post("/shipment/{id}", response_model=ShipmentResponse)
 def create_shipment_with_id(
     id: int,
-    req_body: dict[str, Any],
+    shipment: ShipmentCreate,
     overwrite: bool = False,
-) -> dict[str, Any]:
+) -> ShipmentResponse:
     """Create a shipment with a client-specified id.
 
     Combines all three parameter locations: ``id`` from the path,
     ``overwrite`` from the query string, and shipment details from the
-    JSON request body (e.g. ``POST /shipment/12708?overwrite=true``).
+    validated Pydantic request body
+    (e.g. ``POST /shipment/12708?overwrite=true``).
 
     Args:
         id: Shipment id from the path.
-        req_body: JSON body with "content" and "weight".
+        shipment: Validated body with content, weight, and optional status.
         overwrite: Query parameter; if true, replaces existing id.
 
     Returns:
-        The created/updated shipment with its id.
+        The created/updated shipment validated as ShipmentResponse.
 
     Raises:
         HTTPException: 409 Conflict if id exists and overwrite=False.
-        HTTPException: 400 Bad Request if content/weight missing.
-        HTTPException: 406 Not Acceptable if weight > 25.
+        HTTPException: 406 Not Acceptable if weight > 25
+            (enforced by Pydantic ``condecimal`` automatically).
     """
     if id in shipments and not overwrite:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=(
-                "Shipment id already exists. Pass 'overwrite=true' to " "replace it."
+                "Shipment id already exists. Pass 'overwrite=true' to "
+                "replace it."
             ),
         )
 
-    content = req_body.get("content")
-    weight = req_body.get("weight")
-
-    if content is None or weight is None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Both 'content' and 'weight' are required.",
-        )
-
-    if weight > 25:
-        raise HTTPException(
-            status_code=status.HTTP_406_NOT_ACCEPTABLE,
-            detail="Maximum weight limit is 25 kgs",
-        )
-
     shipments[id] = {
-        "content": content,
-        "weight": weight,
+        "content": shipment.content,
+        "weight": float(shipment.weight),
         "status": "placed",
     }
-    return {"id": id, **shipments[id]}
+    data = {"id": id, **shipments[id]}
+    return ShipmentResponse(**data)
 
 
-@app.get("/shipment/{id}/details")
+@app.get("/shipment/{id}/details", response_model=ShipmentResponse)
 def get_shipment_details(
     id: int = Path(
         ...,
@@ -219,7 +301,7 @@ def get_shipment_details(
         False,
         description="Include the shipment weight in the response.",
     ),
-) -> dict[str, Any]:
+) -> ShipmentResponse:
     """Return shipment details with an optional weight field.
 
     ``Path()`` documents and validates the path parameter, while ``Query()``
@@ -233,8 +315,7 @@ def get_shipment_details(
             makes it optional and defaults to ``False``.
 
     Returns:
-        A dictionary with the shipment id, content, and status. The weight
-        is included only when ``include_weight`` is ``True``.
+        A ShipmentResponse with id, content, status, and optionally weight.
 
     Raises:
         HTTPException: 404 Not Found if no shipment exists for ``id``.
@@ -246,18 +327,18 @@ def get_shipment_details(
         )
 
     shipment = shipments[id]
-    details: dict[str, Any] = {
+    data: dict[str, Any] = {
         "id": id,
         "content": shipment["content"],
         "status": shipment["status"],
     }
     if include_weight:
-        details["weight"] = shipment["weight"]
+        data["weight"] = shipment["weight"]
 
-    return details
+    return ShipmentResponse(**data)
 
 
-@app.get("/shipments/filter")
+@app.get("/shipments/filter", response_model=list[ShipmentResponse])
 def filter_shipments(
     status_filter: str | None = Query(
         None,
@@ -280,7 +361,7 @@ def filter_shipments(
         le=100,
         description="Maximum number of shipments to return.",
     ),
-) -> list[dict[str, Any]]:
+) -> list[ShipmentResponse]:
     """Filter shipments using optional query parameters.
 
     Every parameter is optional because each ``Query()`` call supplies a
@@ -295,7 +376,7 @@ def filter_shipments(
         limit: Maximum number of results. Defaults to ``10``.
 
     Returns:
-        A list of matching shipments, each including its id.
+        A list of matching shipments, each validated as ShipmentResponse.
     """
     matches = [
         {"id": shipment_id, **shipment}
@@ -303,16 +384,16 @@ def filter_shipments(
         if min_weight <= shipment["weight"] <= max_weight
         and (status_filter is None or shipment["status"] == status_filter)
     ]
-    return matches[:limit]
+    return [ShipmentResponse(**item) for item in matches[:limit]]
 
 
-@app.put("/shipment")
+@app.put("/shipment/{id}", response_model=ShipmentResponse)
 def shipment_update(
     id: int,
     content: str,
     weight: float,
     shipment_status: str = Query(..., alias="status"),
-) -> dict[str, Any]:
+) -> ShipmentResponse:
     """Replace a shipment entirely (PUT = full replacement).
 
     The client must provide all fields. Missing fields are not preserved.
@@ -324,7 +405,7 @@ def shipment_update(
         shipment_status: New status.
 
     Returns:
-        The replaced shipment record.
+        The replaced shipment record validated as ShipmentResponse.
 
     Raises:
         HTTPException: 404 Not Found if id does not exist.
@@ -346,32 +427,28 @@ def shipment_update(
         "weight": weight,
         "status": shipment_status,
     }
-    return {"id": id, **shipments[id]}
+    data = {"id": id, **shipments[id]}
+    return ShipmentResponse(**data)
 
 
-@app.patch("/shipment")
+@app.patch("/shipment/{id}", response_model=ShipmentResponse)
 def patch_shipment(
     id: int,
-    content: str | None = None,
-    weight: float | None = None,
-    shipment_status: str | None = Query(None, alias="status"),
-) -> dict[str, Any]:
+    shipment: ShipmentUpdate,
+) -> ShipmentResponse:
     """Partially update a shipment (PATCH = partial update).
 
     Only the provided fields are updated; others remain unchanged.
 
     Args:
-        id: Shipment id (required, query parameter).
-        content: Optional new content.
-        weight: Optional new weight.
-        shipment_status: Optional new status.
+        id: Shipment id (path parameter).
+        shipment: Validated partial update body. All fields optional.
 
     Returns:
-        The updated shipment record.
+        The updated shipment record validated as ShipmentResponse.
 
     Raises:
         HTTPException: 404 Not Found if id does not exist.
-        HTTPException: 406 Not Acceptable if weight > 25.
     """
     if id not in shipments:
         raise HTTPException(
@@ -379,28 +456,23 @@ def patch_shipment(
             detail="Given id doesn't exist!",
         )
 
-    if weight is not None and weight > 25:
-        raise HTTPException(
-            status_code=status.HTTP_406_NOT_ACCEPTABLE,
-            detail="Maximum weight limit is 25 kgs",
-        )
+    if shipment.content is not None:
+        shipments[id]["content"] = shipment.content
+    if shipment.weight is not None:
+        shipments[id]["weight"] = float(shipment.weight)
+    if shipment.status is not None:
+        shipments[id]["status"] = shipment.status
 
-    if content is not None:
-        shipments[id]["content"] = content
-    if weight is not None:
-        shipments[id]["weight"] = weight
-    if shipment_status is not None:
-        shipments[id]["status"] = shipment_status
-
-    return {"id": id, **shipments[id]}
+    data = {"id": id, **shipments[id]}
+    return ShipmentResponse(**data)
 
 
-@app.delete("/shipment")
+@app.delete("/shipment/{id}", response_model=dict[str, str])
 def delete_shipment(id: int) -> dict[str, str]:
     """Delete a shipment by id.
 
     Args:
-        id: Shipment id (query parameter).
+        id: Shipment id (path parameter).
 
     Returns:
         A confirmation message.
